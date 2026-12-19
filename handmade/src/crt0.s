@@ -12,6 +12,10 @@
     .globl  _int0_isr
     .globl  _int1_isr
 
+    ; XSEG bounds, defined by the linker
+    .globl  s_XSEG
+    .globl  l_XSEG
+
 ; Interrupt vectors in absolute area
     .area   VECTOR  (ABS,CODE)
 
@@ -40,8 +44,23 @@ clear_ram_loop:
     mov     @r0, a
     djnz    r0, clear_ram_loop
 
-    ; Initialize stack pointer
-    mov     sp, #0x72
+    ; Initialize stack pointer: the stack is 0x80-0xFF, direct RAM stays free
+    mov     sp, #0x7f
+
+    ; Clear the firmware's XDATA variables (large model)
+    mov     r0, #l_XSEG
+    mov     a, r0
+    orl     a, #(l_XSEG >> 8)
+    jz      clear_xseg_done
+    mov     r1, #((l_XSEG + 255) >> 8)
+    mov     dptr, #s_XSEG
+    clr     a
+clear_xseg_loop:
+    movx    @dptr, a
+    inc     dptr
+    djnz    r0, clear_xseg_loop
+    djnz    r1, clear_xseg_loop
+clear_xseg_done:
 
     ; Initialize DPX = 0 (bank 0)
     mov     0x96, #0x00

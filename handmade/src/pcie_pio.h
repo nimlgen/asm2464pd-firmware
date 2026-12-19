@@ -28,14 +28,18 @@
  * Uses count-down loop to avoid expensive 16-bit compare.
  * Triggers next TLP before storing data to overlap PCIe latency.
  *
- * dst in DPTR (dpl/dph), cnt in _pcie_read_chunk_PARM_2 (2 bytes). */
+ * dst in DPTR (dpl/dph), cnt in _pcie_read_chunk_PARM_2 (2 bytes, XDATA). */
 static void pcie_read_chunk(__xdata uint8_t *dst, uint16_t cnt) {
   (void)dst; (void)cnt;
   __asm
     mov   r6, dpl
     mov   r7, dph
-    mov   r4, (_pcie_read_chunk_PARM_2)
-    mov   r5, (_pcie_read_chunk_PARM_2 + 1)
+    mov   dptr, #_pcie_read_chunk_PARM_2
+    movx  a, @dptr
+    mov   r4, a
+    inc   dptr
+    movx  a, @dptr
+    mov   r5, a
 
     ; trigger first TLP
     mov   dptr, #0xB296
@@ -156,14 +160,18 @@ static void pcie_read_chunk(__xdata uint8_t *dst, uint16_t cnt) {
 
 /* Optimized PCIe write: buffer -> DATA regs -> trigger (fire-and-forget).
  * Uses count-down loop.
- * src in DPTR, cnt in _pcie_write_chunk_PARM_2 (2 bytes). */
+ * src in DPTR, cnt in _pcie_write_chunk_PARM_2 (2 bytes, XDATA). */
 static void pcie_write_chunk(__xdata uint8_t *src, uint16_t cnt) {
   (void)src; (void)cnt;
   __asm
     mov   r6, dpl
     mov   r7, dph
-    mov   r4, (_pcie_write_chunk_PARM_2)
-    mov   r5, (_pcie_write_chunk_PARM_2 + 1)
+    mov   dptr, #_pcie_write_chunk_PARM_2
+    movx  a, @dptr
+    mov   r4, a
+    inc   dptr
+    movx  a, @dptr
+    mov   r5, a
 
   _pcie_wr_loop:
     ; read 4 bytes from src

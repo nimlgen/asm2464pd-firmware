@@ -5,7 +5,8 @@ CC = sdcc
 AS = sdas8051
 
 # Compiler flags
-CFLAGS = -mmcs51 --model-small --opt-code-speed --allow-unsafe-read
+# large model: the firmware's variables live in XDATA, the direct RAM above it belongs to loaded programs
+CFLAGS = -mmcs51 --model-large --opt-code-speed --allow-unsafe-read
 CFLAGS += --std-c99
 CFLAGS += -I$(SRC_DIR)
 CFLAGS += --no-xinit-opt
@@ -66,6 +67,8 @@ $(MAIN_OBJ): $(MAIN_SRC) | $(OBJ_DIR)
 # Link object files to Intel HEX
 $(HEX): $(OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) -o $@
+	@python3 -c "import re; end = int(re.search(r'Stack starts at: (0x[0-9a-f]+)', open('$(TARGET).mem').read()).group(1), 16); \
+assert end <= 0x40, f'firmware data ends at {end:#x}: direct RAM 0x40-0x7F belongs to loaded programs'"
 
 # Convert Intel HEX to binary
 $(BIN): $(HEX)

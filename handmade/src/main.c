@@ -9,8 +9,118 @@
 #include "gpio.h"
 
 __sfr __at(0x93) DPX;   /* DPTR bank select — DPX=1 accesses internal PHY regs */
+
+/* XDATA of a bank.  DPX redirects every MOVX and the large model keeps C variables in XDATA,
+ * so the bank is selected only around the access itself, with the operands in registers. */
+static uint8_t bank_read(uint16_t addr, uint8_t bank) __naked {
+  (void)addr; (void)bank;
+  __asm
+    push  dpl
+    push  dph
+    mov   dptr, #_bank_read_PARM_2
+    movx  a, @dptr
+    mov   b, a
+    pop   dph
+    pop   dpl
+    mov   0x93, b
+    movx  a, @dptr
+    mov   0x93, #0x00
+    mov   dpl, a
+    ret
+  __endasm;
+}
+static void bank_write(uint16_t addr, uint8_t val, uint8_t bank) __naked {
+  (void)addr; (void)val; (void)bank;
+  __asm
+    push  dpl
+    push  dph
+    mov   dptr, #_bank_write_PARM_3
+    movx  a, @dptr
+    mov   b, a
+    mov   dptr, #_bank_write_PARM_2
+    movx  a, @dptr
+    pop   dph
+    pop   dpl
+    mov   0x93, b
+    movx  @dptr, a
+    mov   0x93, #0x00
+    ret
+  __endasm;
+}
 __sfr __at(0xA8) IE;
 __sfr __at(0x88) TCON;
+
+#define PCON_CODE_WRITE 0x10    /* MOVX writes go to CODE RAM at the same address (reads still read XDATA) */
+
+/*=== Programs ===
+ * The host owns the memory map: it links a program at an address it picked, loads it (0xF4) and calls it (0xF5).
+ * A program is `void f(__xdata uint8_t *args)`.  It runs from the main loop, one at a time, with interrupts on; 0xF5 OUT
+ * completes when it returns. */
+#define EXEC_ARGS     ((__xdata uint8_t *)0x5E00)   /* the args of the running program, 512 bytes */
+#define EXEC_RUN      1
+#define EXEC_REPLY    2
+static volatile uint8_t exec_req;
+static uint16_t exec_addr, exec_len;
+
+/* copy n > 0 bytes of XDATA.  code = PCON_CODE_WRITE: the destination is CODE RAM (the bit is set only around the write,
+ * MMIO does not read back with it set).  SDCC takes a naked function to clobber no registers, so keep r2-r7. */
+static void xcopy(__xdata uint8_t *dst, __xdata uint8_t *src, uint16_t n, uint8_t code) __naked {
+  (void)dst; (void)src; (void)n; (void)code;
+  __asm
+    push  ar2
+    push  ar3
+    push  ar4
+    push  ar5
+    push  ar6
+    push  ar7
+    mov   r4, dpl
+    mov   r5, dph
+    mov   dptr, #_xcopy_PARM_2
+    movx  a, @dptr
+    mov   r6, a
+    inc   dptr
+    movx  a, @dptr
+    mov   r7, a
+    mov   dptr, #_xcopy_PARM_3
+    movx  a, @dptr
+    mov   r2, a
+    inc   dptr
+    movx  a, @dptr
+    mov   r3, a
+    mov   dptr, #_xcopy_PARM_4
+    movx  a, @dptr
+    mov   b, a
+    mov   a, r2
+    jz    xcopy_loop
+    inc   r3
+  xcopy_loop:
+    mov   dpl, r6
+    mov   dph, r7
+    movx  a, @dptr
+    inc   dptr
+    mov   r6, dpl
+    mov   r7, dph
+    mov   dpl, r4
+    mov   dph, r5
+    xch   a, b
+    orl   0x87, a
+    xch   a, b
+    movx  @dptr, a
+    anl   0x87, #0xEF
+    inc   dptr
+    mov   r4, dpl
+    mov   r5, dph
+    djnz  r2, xcopy_loop
+    djnz  r3, xcopy_loop
+    pop   ar7
+    pop   ar6
+    pop   ar5
+    pop   ar4
+    pop   ar3
+    pop   ar2
+    ret
+  __endasm;
+}
 
 #define IE_EA   0x80
 #define IE_EX1  0x04
@@ -78,7 +188,7 @@ static void pcie_power_on(void) {
   REG_PCIE_PERST_CTRL  = PCIE_PERST_ASSERT;    // assert PERST#
   REG_TUNNEL_CTRL_B403 = 0x01;                 // cap advertised speed at Gen3 (intended)
   REG_TUNNEL_LINK_STATE &= (uint8_t)~0x01;     // clear tunnel link state (stock keeps bit 2)
-  DPX = 0x01; REG_PHY_TLP_ROUTING |= PHY_TLP_ROUTING_ENABLE; DPX = 0x00;
+  bank_write(0x6025, bank_read(0x6025, 1) | PHY_TLP_ROUTING_ENABLE, 1);  // REG_PHY_TLP_ROUTING
   /* No rxphy lane commits (0x78AF-0x7BAF): they latch the lane config and
    * break training on this board. */
   REG_HDDPC_CTRL |= 0x20;                      // enable 3.3V
@@ -106,9 +216,7 @@ static void pcie_power_on(void) {
   uint8_t attempts;
   for (attempts = 0; attempts < 20 && stable_samples < 3; attempts++) {
     uint8_t ltssm_state = REG_PCIE_LTSSM_STATE;
-    DPX = 0x01;
-    uint8_t link_info = REG_PHY_PCIE_LINK_INFO;
-    DPX = 0x00;
+    uint8_t link_info = bank_read(0x4092, 1);  // REG_PHY_PCIE_LINK_INFO
     uart_puts("[PCIe ");
     uart_puthex(ltssm_state);
     uart_puts((REG_SYS_CTRL_E765 & SYS_CTRL_E765_PCIE_LINK_UP) ? "  UP " : " down");
@@ -231,12 +339,7 @@ static void handle_usb_control(void) {
       uint16_t maxlen = is_usb2 ? 64 : 512;
       uint16_t rlen = (wLen > maxlen) ? maxlen : wLen;
       uint16_t vi;
-      for (vi = 0; vi < rlen; vi++) {
-        if (bank) DPX = bank;
-        uint8_t val = XDATA_REG8(addr + vi);
-        if (bank) DPX = 0x00;
-        DESC_BUF[vi] = val;
-      }
+      for (vi = 0; vi < rlen; vi++) DESC_BUF[vi] = bank_read(addr + vi, bank);
       usb_send_data(rlen);
     } else if (bmReq == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) && bReq == 0xE5) {
       /* Vendor write XDATA via control.  wValue=addr, wIndex low=val.
@@ -244,10 +347,15 @@ static void handle_usb_control(void) {
       uint16_t addr = ((uint16_t)wValH << 8) | wValL;
       uint8_t bank = REG_USB_SETUP_WIDX_H;
       uint8_t val = REG_USB_SETUP_WIDX_L;
-      if (bank) DPX = bank;
-      XDATA_REG8(addr) = val;
-      if (bank) DPX = 0x00;
+      bank_write(addr, val, bank);
       usb_send_zlp();
+    } else if (bmReq == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) && (bReq == 0xF4 || bReq == 0xF5)) {
+      /* 0xF4 OUT: load.  wValue = address, wIndex low = 1 for CODE RAM, 0 for XDATA.  DATA_OUT: the bytes.
+       * 0xF5 OUT: run.   wValue = address of the program.  DATA_OUT: its args.
+       * Both are handled in the status phase, once the data is in. */
+    } else if (bmReq == (USB_SETUP_DIR_DEV_TO_HOST | USB_SETUP_TYPE_VENDOR) && bReq == 0xF5) {
+      /* 0xF5 IN: the args of the last program, once it is done.  wLength = size. */
+      exec_len = (wLen > 512) ? 512 : wLen; exec_req = EXEC_REPLY;
     } else if (bmReq == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) && bReq == 0xF2) {
       /* 0xF2: SRAM DMA — init DMA engine and arm for bulk transfer.
       *   wValue bit 15 = direction: 0=BULK OUT (host→SRAM), 1=BULK IN (SRAM→host)
@@ -326,9 +434,17 @@ static void handle_usb_control(void) {
     REG_USB_CTRL_PHASE = USB_CTRL_PHASE_STAT_OUT;
   } else if (phase & USB_CTRL_PHASE_DATA_IN || phase & USB_CTRL_PHASE_STAT_IN) {
     // USB_CTRL_PHASE_DATA_IN on USB 2.0, USB_CTRL_PHASE_STAT_IN on USB 3.0
+    uint8_t vendor_out = REG_USB_SETUP_BMREQ == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR);
+    if (vendor_out && REG_USB_SETUP_BREQ == 0xF5) {
+      /* a run is acked by the main loop once the program returns: the host waits for it in the status phase */
+      exec_addr = ((uint16_t)REG_USB_SETUP_WVAL_H << 8) | REG_USB_SETUP_WVAL_L;
+      exec_len = ((uint16_t)REG_USB_SETUP_WLEN_H << 8) | REG_USB_SETUP_WLEN_L;
+      exec_req = EXEC_RUN;
+      REG_USB_CTRL_PHASE = USB_CTRL_PHASE_DATA_IN | USB_CTRL_PHASE_STAT_IN;
+      return;
+    }
     if (phase & USB_CTRL_PHASE_STAT_IN) REG_USB_DMA_TRIGGER = USB_DMA_STATUS_COMPLETE;
-    if (REG_USB_SETUP_BMREQ == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) &&
-        REG_USB_SETUP_BREQ == 0xF0) {
+    if (vendor_out && REG_USB_SETUP_BREQ == 0xF0) {
       /* 0xF0 DATA_OUT: 12 bytes at DESC_BUF (0x9E00).
        *   [0-3]  address low (LE), [4-7] address high (LE), [8-11] value (LE)
        * Read SETUP params now and configure everything atomically. */
@@ -379,6 +495,12 @@ static void handle_usb_control(void) {
           }
         }
       }
+      usb_send_zlp();
+    }
+    if (vendor_out && REG_USB_SETUP_BREQ == 0xF4) {
+      uint16_t len = ((uint16_t)REG_USB_SETUP_WLEN_H << 8) | REG_USB_SETUP_WLEN_L;
+      if (len) xcopy((__xdata uint8_t *)(((uint16_t)REG_USB_SETUP_WVAL_H << 8) | REG_USB_SETUP_WVAL_L), DESC_BUF, len,
+                     (REG_USB_SETUP_WIDX_L & 0x01) ? PCON_CODE_WRITE : 0);
       usb_send_zlp();
     }
     REG_USB_CTRL_PHASE = USB_CTRL_PHASE_DATA_IN | USB_CTRL_PHASE_STAT_IN;
@@ -521,7 +643,26 @@ void main(void) {
   ina231_init();
 
   while (1) {
-    // DO NOT PUT ANYTHING HERE, EVERYTHING SHOULD BE HANDLED IN INTERRUPTS
+    // programs run here, everything else is handled in interrupts
+    if (exec_req == EXEC_RUN) {
+      uint16_t addr;
+      IE &= (uint8_t)~IE_EA;
+      addr = exec_addr;
+      if (exec_len) xcopy(EXEC_ARGS, DESC_BUF, exec_len, 0);
+      exec_req = 0;
+      IE |= IE_EA;
+      ((void (*)(__xdata uint8_t *))addr)(EXEC_ARGS);
+      IE &= (uint8_t)~IE_EA;
+      REG_USB_DMA_TRIGGER = USB_DMA_STATUS_COMPLETE;
+      usb_send_zlp();
+      IE |= IE_EA;
+    } else if (exec_req == EXEC_REPLY) {
+      IE &= (uint8_t)~IE_EA;
+      if (exec_len) xcopy(DESC_BUF, EXEC_ARGS, exec_len, 0);
+      exec_req = 0;
+      usb_send_data(exec_len);
+      IE |= IE_EA;
+    }
   }
 }
 

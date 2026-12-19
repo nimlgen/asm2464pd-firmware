@@ -13,17 +13,8 @@
  *   companion slices: 0x60xx, 0x64xx, 0x68xx, 0x6Cxx
  */
 
-static void bank1_write(uint16_t addr, uint8_t val) {
-  DPX = 0x01;
-  XDATA_REG8(addr) = val;
-  DPX = 0x00;
-}
-
-static void bank1_or_bits(uint16_t addr, uint8_t mask) {
-  DPX = 0x01;
-  XDATA_REG8(addr) |= mask;
-  DPX = 0x00;
-}
+static void bank1_write(uint16_t addr, uint8_t val) { bank_write(addr, val, 1); }
+static void bank1_or_bits(uint16_t addr, uint8_t mask) { bank_write(addr, bank_read(addr, 1) | mask, 1); }
 
 /* Per-slice setup from stock trace 807..838. */
 static void pcie_apply_rxphy_lane_stage0(uint16_t lane_base) {
