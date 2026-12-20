@@ -746,7 +746,7 @@ void main(void) {
   pcie_apply_x2_rxphy_tuning();
   pcie_power_off();
 
-  // PCIe power on for backwards compatibility, can be removed
+  // the gpu is on from boot: the host finds its link up
   pcie_power_on();
 
   // Bring USB up. force_usb2=0: try SS first, fall back via LINK_EVENT.
