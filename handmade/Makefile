@@ -13,7 +13,9 @@ CFLAGS += --no-xinit-opt
 CFLAGS += -DGIT_VERSION='"$(shell git rev-parse --short=8 HEAD)-$(if $(shell git status --porcelain),DIRTY,CLEAN)"'
 
 # Memory model settings
-LDFLAGS = --code-loc 0x0000 --code-size 0x3200 # the code ram above is the programs'
+# libc.c, what programs link against, is linked right above the firmware. the code ram above it is the programs'
+LIBC = 0x4000
+LDFLAGS = --code-loc 0x0000 --code-size $(LIBC)
 LDFLAGS += --xram-loc 0x0000 --xram-size 0x10000
 LDFLAGS += --iram-size 0x100
 
@@ -58,7 +60,10 @@ $(CRT0_OBJ): $(CRT0_SRC) | $(OBJ_DIR)
 
 # Compile main source. Header deps generated as a side effect via `sdcc -MM`
 # (one extra preprocessor pass; SDCC has no -MMD/-MD).
-$(MAIN_OBJ): $(MAIN_SRC) | $(OBJ_DIR)
+$(BUILD_DIR)/exports.h: $(SRC_DIR)/libc.c libc.py | $(BUILD_DIR)
+	python3 libc.py $(LIBC)
+
+$(MAIN_OBJ): $(MAIN_SRC) $(BUILD_DIR)/exports.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 	@$(CC) $(CFLAGS) -MM $< 2>/dev/null | sed 's|^[^:]*:|$@:|' > $(OBJ_DIR)/main.d
 
@@ -66,9 +71,10 @@ $(MAIN_OBJ): $(MAIN_SRC) | $(OBJ_DIR)
 
 # Link object files to Intel HEX
 $(HEX): $(OBJS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) -o $@
-	@python3 -c "import re; end = int(re.search(r'Stack starts at: (0x[0-9a-f]+)', open('$(TARGET).mem').read()).group(1), 16); \
-assert end <= 0x40, f'firmware data ends at {end:#x}: direct RAM 0x40-0x7F belongs to loaded programs'"
+	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJS) -o $(TARGET).fw.ihx
+	grep -v ':00000001FF' $(TARGET).fw.ihx | cat - $(BUILD_DIR)/libc.ihx > $@
+	@python3 -c "import re; end = int(re.search(r'Stack starts at: (0x[0-9a-f]+)', open('$(TARGET).fw.mem').read()).group(1), 16); \
+assert end <= 0x3D, f'firmware data ends at {end:#x}: direct RAM 0x3D-0xFF belongs to loaded programs'"
 
 # Convert Intel HEX to binary
 $(BIN): $(HEX)
