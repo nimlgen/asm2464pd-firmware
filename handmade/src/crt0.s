@@ -13,6 +13,8 @@
     .globl  _int1_isr
     .globl  _prog_tlp
     .globl  _prog_clock
+    .globl  _prog_cfg
+    .globl  _prog_sleep
 
     ; XSEG bounds, defined by the linker
     .globl  s_XSEG
@@ -40,6 +42,8 @@ __ext1_vector:
     .org    0x0016
     ljmp    _prog_tlp
     ljmp    _prog_clock
+    ljmp    _prog_cfg
+    ljmp    _prog_sleep
 
 ; Startup code in relocatable area
     .area   HOME    (CODE)
