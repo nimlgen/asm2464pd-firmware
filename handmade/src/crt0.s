@@ -44,8 +44,10 @@ clear_ram_loop:
     mov     @r0, a
     djnz    r0, clear_ram_loop
 
-    ; Initialize stack pointer: the stack is 0x80-0xFF, direct RAM stays free
-    mov     sp, #0x7f
+    ; the stack is 0x40-0xFF and a program runs on it.  0x3D-0x3F (after the firmware's direct RAM) are the pointers of the
+    ; program's external stack, P2 its page of XDATA (movx @r0): the firmware uses neither
+    mov     sp, #0x3f
+    mov     0xA0, #0x5C
 
     ; Clear the firmware's XDATA variables (large model)
     mov     r0, #l_XSEG

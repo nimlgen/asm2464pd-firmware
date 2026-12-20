@@ -55,7 +55,7 @@ __sfr __at(0x88) TCON;
 /*=== Programs ===
  * The host owns the memory map: it links a program at an address it picked, loads it (0xF4) and calls it (0xF5).
  * A program is `void f(__xdata uint8_t *args)`.  It runs from the main loop, one at a time, with interrupts on; 0xF5 OUT
- * completes when it returns. */
+ * completes when it returns.  It runs on the firmware's stack, with direct RAM 0x3D-0x3F and XDATA 0x5C00-0x5CFF for its own. */
 #define EXEC_ARGS     ((__xdata uint8_t *)0x5E00)   /* the args of the running program, 512 bytes */
 #define EXEC_RUN      1
 #define EXEC_REPLY    2
