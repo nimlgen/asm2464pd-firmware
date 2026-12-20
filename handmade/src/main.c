@@ -62,6 +62,40 @@ __sfr __at(0x88) TCON;
 static volatile uint8_t exec_req;
 static uint16_t exec_addr, exec_len;
 
+/* what a program calls at a fixed address (crt0): the args are at PROG_ARGS.  Reentrant: an interrupt does not touch their locals */
+#define PROG_ARGS ((__xdata uint8_t *)0x5DE0)   /* tlp: addr[8] data[8] fmt byte_en n, little endian.  +24: the ms clock */
+
+/* 0x0016: n dwords from addr.  A request with a completion (all but a memory write) gets its data back over data, all ones if it
+ * failed */
+void prog_tlp(void) __reentrant {
+  __xdata uint8_t *a = PROG_ARGS;
+  uint8_t k, i, s;
+  uint16_t t;
+  for (k = 0; k < a[18]; k++) {
+    REG_PCIE_FMT_TYPE = a[16];
+    REG_PCIE_BYTE_EN = a[17];
+    for (i = 0; i < 8; i++) REG_PCIE_TLP_BYTE(8 + i) = a[i ^ 3];   /* the engine takes each dword big endian */
+    for (i = 0; i < 4; i++) REG_PCIE_TLP_BYTE(16 + i) = a[8 + 4 * k + (i ^ 3)];
+    REG_PCIE_STATUS = PCIE_STATUS_ERROR | PCIE_STATUS_COMPLETE | PCIE_STATUS_KICK;
+    REG_PCIE_TRIGGER = PCIE_TRIGGER_EXEC;
+    for (t = 1; !((s = REG_PCIE_STATUS) & 3) && t; t++);
+    if ((a[16] & 0xDF) != 0x40) for (i = 0; i < 4; i++) a[8 + 4 * k + (i ^ 3)] = (s & 3) == 2 ? REG_PCIE_TLP_BYTE(16 + i) : 0xFF;
+    *(__xdata uint32_t *)a += 4;
+  }
+}
+
+/* 0x0019: timer 0 runs a ms at a time, a poll counts the one that ran out */
+void prog_clock(void) __reentrant {
+  if ((REG_TIMER0_CSR & 3) == TIMER_CSR_ENABLE) return;
+  REG_TIMER0_CSR = TIMER_CSR_CLEAR;
+  REG_TIMER0_CSR = TIMER_CSR_EXPIRED;
+  REG_TIMER0_DIV = (REG_TIMER0_DIV & 0xF8) | 4;
+  REG_TIMER0_THRESHOLD_HI = 0;
+  REG_TIMER0_THRESHOLD_LO = 2;
+  REG_TIMER0_CSR = TIMER_CSR_ENABLE;
+  (*(__xdata uint32_t *)(PROG_ARGS + 24))++;
+}
+
 /* copy n > 0 bytes of XDATA.  code = PCON_CODE_WRITE: the destination is CODE RAM (the bit is set only around the write,
  * MMIO does not read back with it set).  SDCC takes a naked function to clobber no registers, so keep r2-r7. */
 static void xcopy(__xdata uint8_t *dst, __xdata uint8_t *src, uint16_t n, uint8_t code) __naked {

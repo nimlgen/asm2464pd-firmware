@@ -11,6 +11,8 @@
     ; ISR function symbols
     .globl  _int0_isr
     .globl  _int1_isr
+    .globl  _prog_tlp
+    .globl  _prog_clock
 
     ; XSEG bounds, defined by the linker
     .globl  s_XSEG
@@ -33,6 +35,11 @@ __ext0_vector:
     .org    0x0013
 __ext1_vector:
     ljmp    _int1_isr
+
+; what a program calls, after the vectors
+    .org    0x0016
+    ljmp    _prog_tlp
+    ljmp    _prog_clock
 
 ; Startup code in relocatable area
     .area   HOME    (CODE)
