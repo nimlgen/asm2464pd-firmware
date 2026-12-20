@@ -62,13 +62,13 @@ __sfr __at(0x88) TCON;
 static volatile uint8_t exec_req;
 static uint16_t exec_addr, exec_len;
 
-/* what a program calls at a fixed address (crt0): the args are at PROG_ARGS.  Reentrant: an interrupt does not touch their locals */
-#define PROG_ARGS ((__xdata uint8_t *)0x5DE0)   /* addr[8] data[8] fmt byte_en n, little endian.  +24: the ms clock */
+/* what a program calls at a fixed address (crt0), and the host runs with 0xF5: a = addr[8] data[8] fmt byte_en n, little endian.
+ * Reentrant: an interrupt does not touch their locals */
+#define PROG_CLOCK ((__xdata uint32_t *)0x5DF8)   /* the ms clock */
 
 /* 0x0016: n dwords from addr.  A request with a completion (all but a memory write) gets its data back over data, all ones if it
  * failed */
-void prog_tlp(void) __reentrant {
-  __xdata uint8_t *a = PROG_ARGS;
+void prog_tlp(__xdata uint8_t *a) __reentrant {
   uint8_t k, i, s, posted = (a[16] & 0xDF) == 0x40;
   uint16_t t;
   for (k = 0; k < a[18]; k++) {
@@ -93,30 +93,28 @@ void prog_clock(void) __reentrant {
   REG_TIMER0_THRESHOLD_HI = 0;
   REG_TIMER0_THRESHOLD_LO = 2;
   REG_TIMER0_CSR = TIMER_CSR_ENABLE;
-  (*(__xdata uint32_t *)(PROG_ARGS + 24))++;
+  (*PROG_CLOCK)++;
 }
 
 /* 0x001C: n bytes of config space at addr (its bus above), a type 1 request past bus 0.  A read gets them back over data */
-void prog_cfg(void) __reentrant {
-  __xdata uint8_t *a = PROG_ARGS;
+void prog_cfg(__xdata uint8_t *a) __reentrant {
   uint8_t s = a[0] & 3, n = a[18], i;
   for (i = 4; i-- > s;) a[8 + i] = a[8 + i - s];
   a[0] &= 0xFC;
   a[16] |= a[3] != 0;
   a[17] = ((1 << n) - 1) << s;
   a[18] = 1;
-  prog_tlp();
+  prog_tlp(a);
   for (i = 0; i < 4; i++) a[8 + i] = i < n ? a[8 + i + s] : 0;
 }
 
 /* 0x001F: sleep the us at addr, a ms at a time, rounded up */
-void prog_sleep(void) __reentrant {
-  __xdata uint32_t *us = (__xdata uint32_t *)PROG_ARGS, *ms = (__xdata uint32_t *)(PROG_ARGS + 24);
-  uint32_t last = *ms;
+void prog_sleep(__xdata uint32_t *us) __reentrant {
+  uint32_t last = *PROG_CLOCK;
   while (*us) {
     prog_clock();
-    if (*ms != last) {
-      last = *ms;
+    if (*PROG_CLOCK != last) {
+      last = *PROG_CLOCK;
       *us = *us > 1000 ? *us - 1000 : 0;
     }
   }
