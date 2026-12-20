@@ -5,7 +5,6 @@ import subprocess, pathlib, shutil, re, sys
 
 LIBC, SDCC = int(sys.argv[1], 16), ["sdcc", "-mmcs51", "--model-large", "--stack-auto", "--xstack", "--opt-code-size"]
 ABS = {"_spx": 0x3D, "_bpx": 0x3E, "_bp": 0x3F} # the external stack's pointers, in the direct ram the firmware leaves (crt0)
-FW = {"_pci_setup": 0x22} # what the firmware has for programs as it is (crt0), the rest of its calls are behind libc.c
 
 here = pathlib.Path(__file__).parent
 src, out = pathlib.Path(shutil.which("sdcc")).resolve().parents[1] / "share/sdcc/lib/src", here / "build/libc"
@@ -32,7 +31,7 @@ data = {n: int(l, 16) for l, n in re.findall(r"^C:\s+([0-9A-F]{8})\s+l_(XSEG|PSE
 assert not any(data.values()), f"libc keeps no data of its own: {data}"
 assert re.search(r"^C:\s+00000021\s+s_BIT_BANK\s", (out / "libc.map").read_text(), re.M), "sdcc's bits are the firmware's, at 0x21"
 end = max(int(line[3:7], 16) + int(line[1:3], 16) for line in (out / "libc.ihx").read_text().splitlines() if line[7:9] == "00")
-exports = " ".join([f"code={(end + 0xFF) & ~0xFF:x}"] + [f"{n}={a:x}" for n, a in sorted({**syms, **ABS, **FW}.items())])
+exports = " ".join([f"code={(end + 0xFF) & ~0xFF:x}"] + [f"{n}={a:x}" for n, a in sorted({**syms, **ABS}.items())])
 assert len(exports) < 1020, "the host reads 1020 bytes of exports"
 (here / "build/exports.h").write_text(f'static __code const char exports[] = "{exports}";\n')
 shutil.copy(out / "libc.ihx", here / "build/libc.ihx")

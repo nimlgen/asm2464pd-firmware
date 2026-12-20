@@ -109,55 +109,6 @@ void prog_cfg(__xdata uint8_t *a) __reentrant {
   for (i = 0; i < 4; i++) a[8 + i] = i < n ? a[8 + i + s] : 0;
 }
 
-/* 0x0022: the gpu is at bus 4 behind four bridges: sets them and its bars up, as an os would.  Again after the gpu's reset.
- * bars: the address and the size of each of the 6, 2 words each, size 0 for none */
-static uint32_t pci_cfg(uint32_t at, uint8_t n, uint8_t fmt, uint32_t val) __reentrant {
-  __xdata uint32_t *a = (__xdata uint32_t *)0x5DE0;
-  a[0] = at; a[1] = 0; a[2] = val; a[3] = 0; a[4] = ((uint32_t)n << 16) | fmt;
-  prog_cfg((__xdata uint8_t *)a);
-  return a[2];
-}
-#define PCI_RD(at) pci_cfg(at, 4, 0x04, 0)
-#define PCI_WR(at, n, val) pci_cfg(at, n, 0x44, val)
-#define PCI_GPU 0x04000000UL
-void pci_setup(__xdata uint32_t *bars) __reentrant {
-  uint32_t next[2], hdr, at, bar, lo, hi, sizes;
-  uint16_t cap;
-  uint8_t i, off, pref, wide;
-  __xdata uint32_t *b;
-  next[0] = 0x80; next[1] = 0x4000; /* in 2 MB: memory from 256 MB, prefetchable memory from 32 GB */
-  for (i = 0; i < 4; i++) {
-    at = (uint32_t)i << 24;
-    PCI_WR(at + 0x18, 4, 0x040000UL | ((uint16_t)(i + 1) << 8)); /* primary, secondary and subordinate bus, at once */
-    PCI_WR(at + 0x20, 2, 0x1000); PCI_WR(at + 0x22, 2, 0xffff);
-    PCI_WR(at + 0x24, 2, 0x0000); PCI_WR(at + 0x26, 2, 0xffff);
-    PCI_WR(at + 0x28, 4, 8); PCI_WR(at + 0x2C, 4, 0xffffffff);
-    PCI_WR(at + 0x04, 1, 7);
-  }
-  for (cap = 0x100; cap; cap = hdr == 0xffffffff ? 0 : (hdr >> 20) & 0xffc) { /* resizable bars get their largest size */
-    hdr = PCI_RD(PCI_GPU + cap);
-    if ((hdr & 0xffff) != 0x15) continue;
-    sizes = PCI_RD(PCI_GPU + cap + 4) >> 4;
-    for (i = 0; sizes >>= 1; i++);
-    PCI_WR(PCI_GPU + cap + 8, 4, (PCI_RD(PCI_GPU + cap + 8) & ~0x1F00UL) | ((uint16_t)i << 8));
-  }
-  for (i = 0; i < 24; i++) bars[i] = 0;
-  for (off = 0; off < 24; off += 4) {
-    at = PCI_GPU + 0x10 + off; bar = PCI_RD(at); b = bars + off;
-    pref = (bar >> 3) & 1; wide = (bar & 4) != 0; hi = 0;
-    if (bar & 1) continue;
-    PCI_WR(at, 4, 0xffffffff); lo = PCI_RD(at) & 0xfffffff0;
-    if (wide) { PCI_WR(at + 4, 4, 0xffffffff); hi = PCI_RD(at + 4); }
-    b[0] = next[pref] << 21; b[1] = next[pref] >> 11;
-    b[2] = ~lo + 1; b[3] = wide ? ~hi + (b[2] == 0) : 0;
-    PCI_WR(at, 4, b[0]);
-    if (wide) PCI_WR(at + 4, 4, b[1]);
-    next[pref] += (b[3] << 11) + (b[2] >> 21) + ((b[2] & 0x1fffff) != 0);
-    off += wide * 4;
-  }
-  PCI_WR(PCI_GPU + 0x04, 1, 7);
-}
-
 /* 0x001F: sleep the us at addr, a ms at a time, rounded up */
 void prog_sleep(__xdata uint32_t *us) __reentrant {
   uint32_t last = *PROG_CLOCK;

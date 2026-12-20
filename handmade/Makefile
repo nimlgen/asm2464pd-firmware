@@ -14,7 +14,7 @@ CFLAGS += -DGIT_VERSION='"$(shell git rev-parse --short=8 HEAD)-$(if $(shell git
 
 # Memory model settings
 # libc.c, what programs link against, is linked right above the firmware. the code ram above it is the programs'
-LIBC = 0x4000
+LIBC = 0x3800
 LDFLAGS = --code-loc 0x0000 --code-size $(LIBC)
 LDFLAGS += --xram-loc 0x0000 --xram-size 0x10000
 LDFLAGS += --iram-size 0x100
