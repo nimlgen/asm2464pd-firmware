@@ -69,7 +69,7 @@ static uint16_t exec_addr, exec_len;
  * failed */
 void prog_tlp(void) __reentrant {
   __xdata uint8_t *a = PROG_ARGS;
-  uint8_t k, i, s;
+  uint8_t k, i, s, posted = (a[16] & 0xDF) == 0x40;
   uint16_t t;
   for (k = 0; k < a[18]; k++) {
     REG_PCIE_FMT_TYPE = a[16];
@@ -78,8 +78,8 @@ void prog_tlp(void) __reentrant {
     for (i = 0; i < 4; i++) REG_PCIE_TLP_BYTE(16 + i) = a[8 + 4 * k + (i ^ 3)];
     REG_PCIE_STATUS = PCIE_STATUS_ERROR | PCIE_STATUS_COMPLETE | PCIE_STATUS_KICK;
     REG_PCIE_TRIGGER = PCIE_TRIGGER_EXEC;
-    for (t = 1; !((s = REG_PCIE_STATUS) & 3) && t; t++);
-    if ((a[16] & 0xDF) != 0x40) for (i = 0; i < 4; i++) a[8 + 4 * k + (i ^ 3)] = (s & 3) == 2 ? REG_PCIE_TLP_BYTE(16 + i) : 0xFF;
+    for (t = posted ? 0xFF01 : 1; !((s = REG_PCIE_STATUS) & 3) && t; t++); /* a write is out once the engine takes the next one */
+    if (!posted) for (i = 0; i < 4; i++) a[8 + 4 * k + (i ^ 3)] = (s & 3) == 2 ? REG_PCIE_TLP_BYTE(16 + i) : 0xFF;
     *(__xdata uint32_t *)a += 4;
   }
 }
