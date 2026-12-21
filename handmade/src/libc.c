@@ -42,9 +42,7 @@ int64_t pwrite(int32_t fd, __xdata uint32_t *buf, uint64_t n, int64_t off) {
 }
 
 int32_t usleep(uint32_t us) { DATA32 = us; FW(FW_SLEEP)((__xdata uint8_t *)&DATA32); return 0; }
-int32_t clock_gettime(int32_t clk, __xdata uint64_t *ts) { /* the firmware counts a ms when it is asked */
-  (void)clk; ((void (*)(void))FW_CLOCK)(); ts[0] = CLOCK / 1000; ts[1] = (CLOCK % 1000) * 1000000; return 0;
-}
+void get_time_ms(__xdata uint64_t *ms) { ((void (*)(void))FW_CLOCK)(); *ms = CLOCK; } /* the firmware counts a ms when it is asked */
 
 uint64_t memcpy(__xdata uint8_t *dst, __xdata uint8_t *src, uint64_t n) { for (uint16_t i = n; i; i--) *dst++ = *src++; return 0; }
 uint64_t memset(__xdata uint8_t *dst, int32_t c, uint64_t n) { for (uint16_t i = n; i; i--) *dst++ = c; return 0; }
