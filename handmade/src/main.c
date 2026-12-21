@@ -56,12 +56,10 @@ __sfr __at(0x88) TCON;
  * The host owns the memory map: it links a program at an address it picked, loads it (0xF4) and calls it (0xF5).
  * A program is `void f(__xdata uint8_t *args)`.  It runs from the main loop, one at a time, with interrupts on; 0xF5 OUT
  * completes when it returns.  It runs on the firmware's stack, with direct RAM 0x3D-0x3F and XDATA 0x5C00-0x5CFF for its own. */
-#define EXEC_ARGS     ((__xdata uint8_t *)0x5E00)   /* the args of the running program, 512 bytes */
-#define EXEC_RUN      1
-#define EXEC_REPLY    2
+#define EXEC_ARGS     0x5E00                        /* the args of a program whose host names no place for them, 512 bytes */
 #include "../build/exports.h"                       /* the symbols of libc.c, built before the firmware */
 static volatile uint8_t exec_req;
-static uint16_t exec_addr, exec_len;
+static uint16_t exec_addr, exec_args, exec_len;
 
 /* what a program calls at a fixed address (crt0), and the host runs with 0xF5: a = addr[8] data[8] fmt byte_en n, little endian.
  * Reentrant: an interrupt does not touch their locals */
@@ -418,11 +416,9 @@ static void handle_usb_control(void) {
       usb_send_zlp();
     } else if (bmReq == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) && (bReq == 0xF4 || bReq == 0xF5)) {
       /* 0xF4 OUT: load.  wValue = address, wIndex low = 1 for CODE RAM, 0 for XDATA.  DATA_OUT: the bytes.
-       * 0xF5 OUT: run.   wValue = address of the program.  DATA_OUT: its args.
+       * 0xF5 OUT: run.   wValue = address of the program, wIndex = where its args are in XDATA (0: the firmware's 512 bytes).
+       *                  DATA_OUT: the first bytes of the args, the host loaded the rest (0xF4).
        * Both are handled in the status phase, once the data is in. */
-    } else if (bmReq == (USB_SETUP_DIR_DEV_TO_HOST | USB_SETUP_TYPE_VENDOR) && bReq == 0xF5) {
-      /* 0xF5 IN: the args of the last program, once it is done.  wLength = size. */
-      exec_len = (wLen > 512) ? 512 : wLen; exec_req = EXEC_REPLY;
     } else if (bmReq == (USB_SETUP_DIR_HOST_TO_DEV | USB_SETUP_TYPE_VENDOR) && bReq == 0xF2) {
       /* 0xF2: SRAM DMA — init DMA engine and arm for bulk transfer.
       *   wValue bit 15 = direction: 0=BULK OUT (host→SRAM), 1=BULK IN (SRAM→host)
@@ -505,8 +501,10 @@ static void handle_usb_control(void) {
     if (vendor_out && REG_USB_SETUP_BREQ == 0xF5) {
       /* a run is acked by the main loop once the program returns: the host waits for it in the status phase */
       exec_addr = ((uint16_t)REG_USB_SETUP_WVAL_H << 8) | REG_USB_SETUP_WVAL_L;
+      exec_args = ((uint16_t)REG_USB_SETUP_WIDX_H << 8) | REG_USB_SETUP_WIDX_L;
+      if (!exec_args) exec_args = EXEC_ARGS;
       exec_len = ((uint16_t)REG_USB_SETUP_WLEN_H << 8) | REG_USB_SETUP_WLEN_L;
-      exec_req = EXEC_RUN;
+      exec_req = 1;
       REG_USB_CTRL_PHASE = USB_CTRL_PHASE_DATA_IN | USB_CTRL_PHASE_STAT_IN;
       return;
     }
@@ -714,23 +712,18 @@ void main(void) {
 
   while (1) {
     // programs run here, everything else is handled in interrupts
-    if (exec_req == EXEC_RUN) {
+    if (exec_req) {
       uint16_t addr;
+      __xdata uint8_t *args;
       IE &= (uint8_t)~IE_EA;
-      addr = exec_addr;
-      if (exec_len) xcopy(EXEC_ARGS, DESC_BUF, exec_len, 0);
+      addr = exec_addr; args = (__xdata uint8_t *)exec_args;
+      if (exec_len) xcopy(args, DESC_BUF, exec_len, 0);
       exec_req = 0;
       IE |= IE_EA;
-      ((void (*)(__xdata uint8_t *))addr)(EXEC_ARGS);
+      ((void (*)(__xdata uint8_t *))addr)(args);
       IE &= (uint8_t)~IE_EA;
       REG_USB_DMA_TRIGGER = USB_DMA_STATUS_COMPLETE;
       usb_send_zlp();
-      IE |= IE_EA;
-    } else if (exec_req == EXEC_REPLY) {
-      IE &= (uint8_t)~IE_EA;
-      if (exec_len) xcopy(DESC_BUF, EXEC_ARGS, exec_len, 0);
-      exec_req = 0;
-      usb_send_data(exec_len);
       IE |= IE_EA;
     }
   }

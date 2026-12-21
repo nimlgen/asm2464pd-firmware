@@ -31,7 +31,7 @@ uint64_t tlp_r8(uint64_t addr) { tlp(addr, 0x0F20, 2); return DATA; }
 
 /* n bytes (whole dwords) to the gpu's memory, from XDATA or zeros */
 void tlp_copy(uint64_t addr, __xdata uint32_t *src, uint64_t n) { for (uint16_t i = n; i; i -= 4, addr += 4) tlp_w4(addr, *src++); }
-void tlp_zero(uint64_t addr, uint64_t n) { for (uint16_t i = n; i; i -= 4, addr += 4) tlp_w4(addr, 0); }
+void tlp_zero(uint64_t addr, uint64_t n) { for (uint32_t i = n; i; i -= 4, addr += 4) tlp_w4(addr, 0); } /* a ring's tail: megabytes */
 
 /* the gpu's config space: off is the offset, its bus above (bits 24+).  fd is not used */
 int64_t pread(int32_t fd, __xdata uint32_t *buf, uint64_t n, int64_t off) {
