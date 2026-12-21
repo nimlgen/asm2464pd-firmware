@@ -600,7 +600,10 @@ void handle_usb_bulk_data(void) {
   } else if (bulk_cfg1 & USB_EP_CFG1_BULK_IN_COMPLETE) {
     REG_USB_EP_CFG1 = USB_EP_CFG1_BULK_IN_COMPLETE;
     if (dma_dwords > 0) do_usb_bulk_in();
-    return;
+  } else {
+    /* a start event (a sram transfer that fills its half raises one): nothing to do, but INT0 is level triggered, so
+     * left set it fires after every instruction and the 8051 runs programs 50x slower */
+    REG_USB_EP_CFG1 = bulk_cfg1;
   }
 }
 
